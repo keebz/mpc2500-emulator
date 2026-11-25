@@ -161,6 +161,7 @@ void dbg_on_write(uint32_t phys, uint32_t val, int size);
 void dbg_on_read(uint32_t phys, uint32_t val, int size);
 void dbg_on_step(uint32_t pc);
 void dbg_update_windows(void);
+void dbg_itrace(uint32_t lo, uint32_t hi, int n);
 
 // ---- fwload.c ------------------------------------------------------------------------------------------------------
 typedef struct {

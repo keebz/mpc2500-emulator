@@ -7,6 +7,7 @@
 static struct { uint32_t lo, hi; int on; int budget, any_pc; } ww, wr_;
 static uint32_t bps[4]; static int nbp, bp_hits;
 static int calltrace;
+static uint32_t it_lo, it_hi; static int it_n;
 
 void dbg_watch_write(uint32_t lo, uint32_t len) { ww.lo = lo; ww.hi = lo + (len ? len : 1); ww.on = 1; ww.budget = 20000; dbg_update_windows(); }
 void dbg_watch_read(uint32_t lo, uint32_t len) { wr_.lo = lo; wr_.hi = lo + (len ? len : 1); wr_.on = 1; wr_.budget = 6000; dbg_update_windows(); }
@@ -16,7 +17,7 @@ void dbg_watch_reset_budget(void) { ww.budget = 20000; wr_.budget = 6000; }
 void dbg_call_trace(int on) { calltrace = on; }
 void dbg_set_breakpoint(uint32_t pc, int slot) { if (slot >= 0 && slot < 4) { bps[slot] = pc; if (slot >= nbp) nbp = slot + 1; } }
 int dbg_active(void) { return ww.on || wr_.on; }
-int dbg_stepping(void) { return calltrace || nbp; }
+int dbg_stepping(void) { return calltrace || nbp || it_n > 0; }
 void dbg_update_windows(void) { board_update_windows(); }
 
 void dbg_on_write(uint32_t phys, uint32_t val, int size) {
@@ -32,10 +33,13 @@ void dbg_on_read(uint32_t phys, uint32_t val, int size) {
     printf("READ  %08x size %d val=%08x pc=%08x pr=%08x step=%llu sr=%08x\n", phys | 0x80000000u, size, val, cpu.pc - 2, cpu.pr, (unsigned long long)cpu.cycles, cpu.sr);
 }
 
+void dbg_itrace(uint32_t lo, uint32_t hi, int n) { it_lo = lo; it_hi = hi; it_n = n; }      // instruction trace: pc and all registers for each step in [lo,hi), n steps at most
 void dbg_on_step(uint32_t pc) {
+    if (it_n > 0 && pc >= it_lo && pc < it_hi) { it_n--; printf("IT %08x r:", pc); for (int i = 0; i < 16; i++) printf(" %08x", cpu.r[i]); printf("\n"); }
     for (int i = 0; i < nbp; i++) if (bps[i] == pc && bp_hits < 40) {
         bp_hits++;
         printf("BP pc=%08x r0-7: %08x %08x %08x %08x %08x %08x %08x %08x pr=%08x\n", pc, cpu.r[0], cpu.r[1], cpu.r[2], cpu.r[3], cpu.r[4], cpu.r[5], cpu.r[6], cpu.r[7], cpu.pr);
+        printf("BP   r8-15: %08x %08x %08x %08x %08x %08x %08x %08x  stack[0..5]: %08x %08x %08x %08x %08x %08x\n", cpu.r[8], cpu.r[9], cpu.r[10], cpu.r[11], cpu.r[12], cpu.r[13], cpu.r[14], cpu.r[15], bus_read(0, cpu.r[15], 4), bus_read(0, cpu.r[15] + 4, 4), bus_read(0, cpu.r[15] + 8, 4), bus_read(0, cpu.r[15] + 12, 4), bus_read(0, cpu.r[15] + 16, 4), bus_read(0, cpu.r[15] + 20, 4));
         fflush(stdout);
     }
     if (!calltrace) return;
