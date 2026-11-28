@@ -129,7 +129,7 @@ static void audio_cb(void *u, Uint8 *stream, int len) {
     static uint32_t cur, nxt; static double pos, avg = -1, rate_now = 1.0, gain_now = -1; static int primed, playing, dry_run;
     // Rate control: anywhere between `low` and `high` queued frames the sound plays at exactly 1.0 (no pitch change at all). Only when the queue runs
     // close to empty (a host too slow to emulate in real time) is playback slowed in proportion, so it plays flat instead of dropping out.
-    const double lead_f = lead_s() * 44100.0, low = lead_f * 0.35 < 1000.0 ? lead_f * 0.35 : 1000.0, high = lead_f * 3.0 > 14000.0 ? lead_f * 3.0 : 14000.0;
+    const double lead_f = lead_s() * 44100.0, low = lead_f * 0.35 < 1000.0 ? lead_f * 0.35 : 1000.0, high = lead_f * 2.5 > 3000.0 ? lead_f * 2.5 : 3000.0;
     double fill = (double)audio_live_fill(); au_fill = (int)fill;
     if (avg < 0) avg = fill;
     avg += (fill - avg) * 0.03;
@@ -139,8 +139,9 @@ static void audio_cb(void *u, Uint8 *stream, int len) {
     if (want < 0.6) want = 0.6; if (want > 1.1) want = 1.1;
     // Cushion: playback starts only once ~60% of the lead is queued, and restarts the same way after a run-dry (a short silence instead of stuttering); brief gaps just repeat the last frame.
     if (!playing) {
-        if (fill >= lead_f * 0.6 + 200) { playing = 1; primed = 0; avg = fill; } else { memset(stream, 0, (size_t)len); if (au_dump) fwrite(stream, 1, (size_t)len, au_dump); return; }
+        if (fill >= lead_f * 0.6 + 200) { uint32_t drop; while (audio_live_fill() > lead_f + 400.0) audio_live_pop(&drop); fill = (double)audio_live_fill(); playing = 1; primed = 0; avg = fill; } else { memset(stream, 0, (size_t)len); if (au_dump) fwrite(stream, 1, (size_t)len, au_dump); return; }
     }
+    if (playing && fill > lead_f * 4.0 + 2000.0) { uint32_t drop; while (audio_live_fill() > lead_f + 400.0) audio_live_pop(&drop); primed = 0; }   // far behind (a stall): jump to the live edge instead of playing old sound for seconds
     if (!primed) { audio_live_pop(&cur); audio_live_pop(&nxt); primed = 1; pos = 0; }
     for (int i = 0; i < n; i++) {
         rate_now += (want - rate_now) * 0.0005;                          // glide between rates, never jump
