@@ -1,7 +1,7 @@
 # MPC2500 emulator build. `make` builds the windowed emulator when SDL2 is installed (otherwise the headless one);
 # `make hl` always builds the headless binary used by the test suite; `make asan` builds it with sanitizers.
 CC      ?= gcc
-CFLAGS  ?= -O2 -g
+CFLAGS  ?= -O3 -g
 WARN    := -Wall -Wextra -Wno-unused-parameter -Wno-misleading-indentation
 SRC     := sh3.c dsp.c board.c flash.c ata.c lcd.c soc.c audio.c panel.c fault.c dbg.c fwload.c script.c cli.c app.c
 SDL_CF  := $(shell sdl2-config --cflags 2>/dev/null)
