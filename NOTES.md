@@ -32,5 +32,8 @@ A short, public summary of how the emulator is built and what has been verified.
 ## Known limitations
 See the README. In short: instruction timing is an average, not cycle accurate; MIDI, USB, audio inputs and the analogue knobs are not emulated; the macOS app is built by CI and not notarised; nothing here replaces testing on real hardware.
 
+## Known issue: pad lag in recording mode
+While the unit is recording (and, to a lesser degree, while several voices play), pad hits in the live window land noticeably late relative to what you hear. The firmware's busy phases cost more instructions per second than the interpreter currently delivers in real time, so the emulated machine falls behind the wall clock; the live loop then drops the backlog (about 100 ms) and the machine runs slightly slow instead. This is a host-side throughput limit, not a firmware property: a desktop CPU has far more headroom than this needs, so the work is to make the interpreter and the live loop faster (profile first, then optimise), not to accept the lag. Status: open, being worked on.
+
 ## Debug hooks
 Environment variables used by the tests: `LIVE_EVENTS`, `LIVE_FRAMES`, `LIVE_QSET`, `LIVE_WHEEL`, `LIVE_DROP`, `AUDIO_DUMP`, `AUDIO_DEBUG`, `LED_TRACE`, `FLASH_LOG`, `FLASH_PLOG`, `ATA_LOG`, `LAUNCHER_ACTIONS`, `LAUNCHER_SHOT`, `DISCLAIMER_TEST`, `FAULT_STRICT`, `SODIMM_MB`, `CARD`.
