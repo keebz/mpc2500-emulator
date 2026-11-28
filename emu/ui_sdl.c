@@ -111,6 +111,9 @@ static volatile int au_peak, au_under, au_fill, au_dry; static volatile double a
 // sound slows slightly instead of breaking up; the rate is derived from a slowly averaged fill level with a wide dead band, so ordinary
 // burstiness of the emulation thread never modulates the pitch.
 // A soft limiter follows (the OS output is 20 bit; several loud voices exceed 16 bit and hard clipping would sound like a harsh buzz).
+// How far the emulation runs ahead of the wall clock = the latency between touching a pad / key and hearing it (and where a recorded note lands relative to what
+// you hear). 50 ms by default; raise it (EMU_LEAD_MS=200) on a host that cannot keep up, lower it for tighter playing.
+static double lead_s(void) { static double v = -1; if (v < 0) { const char *e = getenv("EMU_LEAD_MS"); v = e ? atof(e) / 1000.0 : 0.05; if (v < 0.01) v = 0.01; if (v > 0.5) v = 0.5; } return v; }
 static double soft_limit(double x) {
     const double knee = 20000.0, head = 32767.0 - knee, ax = fabs(x);
     if (ax <= knee) return x;
@@ -126,7 +129,7 @@ static void audio_cb(void *u, Uint8 *stream, int len) {
     static uint32_t cur, nxt; static double pos, avg = -1, rate_now = 1.0, gain_now = -1; static int primed, playing, dry_run;
     // Rate control: anywhere between `low` and `high` queued frames the sound plays at exactly 1.0 (no pitch change at all). Only when the queue runs
     // close to empty (a host too slow to emulate in real time) is playback slowed in proportion, so it plays flat instead of dropping out.
-    const double low = 1000.0, high = 14000.0;
+    const double lead_f = lead_s() * 44100.0, low = lead_f * 0.35 < 1000.0 ? lead_f * 0.35 : 1000.0, high = lead_f * 3.0 > 14000.0 ? lead_f * 3.0 : 14000.0;
     double fill = (double)audio_live_fill(); au_fill = (int)fill;
     if (avg < 0) avg = fill;
     avg += (fill - avg) * 0.03;
@@ -134,9 +137,9 @@ static void audio_cb(void *u, Uint8 *stream, int len) {
     if (avg < low) want = 1.0 - 0.5 * (low - avg) / low;
     else if (avg > high) want = 1.0 + 0.2 * (avg - high) / high;
     if (want < 0.6) want = 0.6; if (want > 1.1) want = 1.1;
-    // Cushion: playback starts only once ~110 ms are queued, and restarts the same way after a run-dry (a short silence instead of stuttering); brief gaps just repeat the last frame.
+    // Cushion: playback starts only once ~60% of the lead is queued, and restarts the same way after a run-dry (a short silence instead of stuttering); brief gaps just repeat the last frame.
     if (!playing) {
-        if (fill >= 4500) { playing = 1; primed = 0; avg = fill; } else { memset(stream, 0, (size_t)len); if (au_dump) fwrite(stream, 1, (size_t)len, au_dump); return; }
+        if (fill >= lead_f * 0.6 + 200) { playing = 1; primed = 0; avg = fill; } else { memset(stream, 0, (size_t)len); if (au_dump) fwrite(stream, 1, (size_t)len, au_dump); return; }
     }
     if (!primed) { audio_live_pop(&cur); audio_live_pop(&nxt); primed = 1; pos = 0; }
     for (int i = 0; i < n; i++) {
@@ -164,8 +167,8 @@ static int emu_thread(void *unused) {
         uint64_t t_b = SDL_GetPerformanceCounter();
         if (reset_requested) { board_reset(); emu_base_cycles = cpu.cycles; emu_t0_ticks = SDL_GetPerformanceCounter(); reset_requested = 0; printf("-- power cycle --\n"); fflush(stdout); }
         uint64_t elapsed = SDL_GetPerformanceCounter() - emu_t0_ticks;
-        // the emulation stays ~200 ms of emulated time ahead of the wall clock so the audio ring always holds a cushion (no underruns from scheduling jitter)
-        uint64_t target = (uint64_t)(((double)elapsed / (double)freq * (ff_mode ? 8 : 1) + 0.20) * (double)CPU_HZ);
+        // the emulation stays a little emulated time ahead of the wall clock (EMU_LEAD_MS, 50 ms) so the audio ring always holds a cushion (no underruns from scheduling jitter)
+        uint64_t target = (uint64_t)(((double)elapsed / (double)freq * (ff_mode ? 8 : 1) + lead_s()) * (double)CPU_HZ);
         uint64_t done = cpu.cycles - emu_base_cycles, budget = target > done ? target - done : 0;
         if (budget > 300000) budget = 300000;
         if (budget > 20000 || ff_mode) board_run(budget); else budget = 0;

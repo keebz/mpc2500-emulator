@@ -412,7 +412,7 @@ The verbs:
 | `reset` | power cycle (flash and card survive) |
 | `faults`, `flashstat`, `leds`, `tmu` | print status |
 
-Environment variables select the machine: `CARD=file.img`, `SODIMM_MB=n`, `FAULT_STRICT=1`.
+Environment variables select the machine: `CARD=file.img`, `SODIMM_MB=n`, `FAULT_STRICT=1`; `EMU_LEAD_MS=n` sets how far the emulation runs ahead of the clock (default 50; this is the pad-to-sound latency, raise it if the sound crackles).
 
 **The project's own regression suite is built this way** and is the best template: `tests/golden.py` boots each firmware, presses keys, hits pads, and compares the LCD and audio against recorded results (`tests/golden.json`). Edit the `IMG` table at the top of `tests/golden.py` to point at your firmware files, then:
 
