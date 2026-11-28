@@ -471,7 +471,7 @@ EXEC_INLINE void exec(SH3 *c, uint16_t op, uint32_t pc) {
         }
         if ((op & 0xF400) == 0xF000) {                              // double data transfer / parallel processing (header)
             uint16_t alu = 0;
-            if (op & 0x800) { alu = (uint16_t)RD16(pc + 2); c->pc = pc + 4; }
+            if (op & 0x800) { alu = fetch16(c, pc + 2); c->pc = pc + 4; }
             if (dsp_trace_n > 0 && pc >= dsp_trace_lo && pc < dsp_trace_hi) { dsp_trace_n--; printf("DSP pc=%08x hdr=%04x alu=%04x | a0=%02x.%08x a1=%02x.%08x x0=%08x x1=%08x y0=%08x y1=%08x m0=%08x m1=%08x r4=%08x r5=%08x r6=%08x r7=%08x\n", pc, op, alu, c->a0g, c->a0, c->a1g, c->a1, c->x0, c->x1, c->y0, c->y1, c->m0, c->m1, c->r[4], c->r[5], c->r[6], c->r[7]); }
             int rc = dsp_exec_parallel(c, op, alu);
             if (rc) { c->dsp_unimpl++; c->illegal = 2; c->illegal_reason = ILL_DSP_UNIMPL; c->fault_pc = pc; c->last_op = (op & 0x800) ? (uint32_t)((op << 16) | alu) : op; }
@@ -516,7 +516,10 @@ void sh3_run(SH3 *c, int n, uint32_t *ring, unsigned *ring_i) {
         uint16_t op = fetch16(c, pc);
         c->pc = pc + 2; c->cycles++; c->last_op = op;
         exec(c, op, pc);
-        if (__builtin_expect((c->sr & 0x0FFF0000u) || c->loop_pending, 0)) loop_step(c);
+        if (__builtin_expect((c->sr & 0x0FFF0000u) || c->loop_pending, 0)) {
+            // inside a repeat loop most instructions change nothing: loop_step only acts while a pass is being counted or when the next pc is an arming point (pc == RE, or pc + 4 == RE)
+            if (c->loop_pending || c->pc == c->re || c->pc + 4 == c->re) loop_step(c);
+        }
         if (__builtin_expect(c->illegal, 0)) return;
     }
 }

@@ -1,3 +1,21 @@
+#define _GNU_SOURCE
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <signal.h>
+#include <sys/time.h>
+#include <ucontext.h>
+// Host profiler for the interpreter itself: SIGPROF samples the host instruction pointer; the "hprof" verb prints the busiest addresses (resolve them with addr2line on a -no-pie build).
+static uintptr_t hp_buf[400000]; static volatile int hp_n, hp_on;
+static void hp_handler(int sig, siginfo_t *si, void *ctx) { (void)sig; (void)si; if (hp_n < 400000) hp_buf[hp_n++] = (uintptr_t)((ucontext_t *)ctx)->uc_mcontext.gregs[REG_RIP]; }
+static int hp_cmp(const void *a, const void *b) { uintptr_t x = *(const uintptr_t *)a, y = *(const uintptr_t *)b; return x < y ? -1 : x > y; }
+static void hp_start(void) { struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_sigaction = hp_handler; sa.sa_flags = SA_SIGINFO | SA_RESTART; sigaction(SIGPROF, &sa, 0); struct itimerval it = { { 0, 1000 }, { 0, 1000 } }; setitimer(ITIMER_PROF, &it, 0); hp_on = 1; }
+static void hp_report(void) {
+    int n = hp_n; qsort(hp_buf, (size_t)n, sizeof hp_buf[0], hp_cmp);
+    for (int i = 0; i < n;) { int j = i; while (j < n && hp_buf[j] == hp_buf[i]) j++; if (j - i >= 2) printf("HPROF %lx %d\n", (unsigned long)hp_buf[i], j - i); i = j; }
+    printf("HPROF total %d\n", n); hp_n = 0;
+}
 // Scripted control of the emulator for tests and experiments.
 //
 // A script is a list of verbs separated by ';'. Examples:  "tap 0 3; wait 20000000; padhit 2 100; dump a"
@@ -12,6 +30,7 @@
 //   watchw lo len | watchr lo len | wreset | watchoff | watchpc any|min   memory watchpoints (physical addresses, hex)
 //   bp slot pc | ctron | ctroff                  breakpoint / first-call trace
 //   reset                                        power cycle (flash and card contents survive)
+#include <time.h>
 #include "board.h"
 #include <stdlib.h>
 #include <string.h>
@@ -48,6 +67,23 @@ void script_run(const char *text, const char *outdir, const char *name) {
         if (!strcmp(cmd, "press")) panel_press(a, b, 1);
         else if (!strcmp(cmd, "release")) panel_press(a, b, 0);
         else if (!strcmp(cmd, "tap")) { panel_press(a, b, 1); board_run(6000000); panel_press(a, b, 0); board_run(10000000); }
+        else if (!strcmp(cmd, "stamp")) {       // speed marker: host seconds and emulated instructions since the previous stamp -> M instr/s (the live window needs 66)
+            static struct timespec t0; static uint64_t c0; struct timespec t1; clock_gettime(CLOCK_MONOTONIC, &t1);
+            if (c0) { double dt = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9; printf("STAMP %s: %.1f M instr in %.2f s = %.1f M instr/s\n", tok + 6, (double)(cpu.cycles - c0) / 1e6, dt, (double)(cpu.cycles - c0) / 1e6 / dt); }
+            t0 = t1; c0 = cpu.cycles ? cpu.cycles : 1;
+        }
+        else if (!strcmp(cmd, "mix")) {          // instruction mix over the next a million instructions: opcode classes and the busiest 256-byte code blocks
+            enum { NB = 65536 }; static uint32_t blk_pc[NB]; static uint32_t blk_n[NB]; int nb = 0; uint64_t cls[16] = {0}, tot = 0, dsp = 0, mem = 0; memset(blk_n, 0, sizeof blk_n);
+            for (long k = 0; k < (long)a * 1000000; k++) {
+                uint32_t pc = cpu.pc; sh3_step(&cpu); if (cpu.illegal) break; if (k % 64 == 0) soc_service();
+                uint16_t op = (uint16_t)cpu.last_op; cls[op >> 12]++; tot++; if ((op >> 12) == 0xF) dsp++;
+                uint32_t b = pc >> 1; int i; for (i = 0; i < nb; i++) if (blk_pc[i] == b) break; if (i == nb && nb < NB) { blk_pc[nb] = b; i = nb++; } if (i < nb) blk_n[i]++;
+            }
+            (void)mem; printf("MIX %s: %llu instr, DSP(0xF...) %.1f%%, classes:", tok + 4, (unsigned long long)tot, 100.0 * (double)dsp / (double)tot);
+            for (int i = 0; i < 16; i++) printf(" %x:%.1f%%", i, 100.0 * (double)cls[i] / (double)tot); printf("\n");
+            for (int r = 0; r < 40; r++) { int bi = -1; uint32_t bn = 0; for (int i = 0; i < nb; i++) if (blk_n[i] > bn) { bn = blk_n[i]; bi = i; } if (bi < 0) break; { uint32_t w = bus_peek32(blk_pc[bi] << 1); uint32_t op = (blk_pc[bi] & 1) ? (w >> 16) : (w & 0xFFFF); printf("MIX   %08x %04x %.2f%%\n", blk_pc[bi] << 1, (blk_pc[bi] << 1) & 2 ? w >> 16 : w & 0xFFFF, 100.0 * bn / (double)tot); (void)op; } blk_n[bi] = 0; }
+        }
+        else if (!strcmp(cmd, "hprof")) { if (!hp_on) hp_start(); else hp_report(); }
         else if (!strcmp(cmd, "wait")) { sscanf(tok, " %*s %llu", &n); board_run(n); }
         else if (!strcmp(cmd, "wheel")) { wheel_turn(a >= 0 ? (b ? b : 1) : -(b ? b : 1)); wait_wheel(); }
         else if (!strcmp(cmd, "pad")) pad_down(a, b ? b : 100);
