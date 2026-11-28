@@ -1,5 +1,6 @@
 // Board: memory map, bus dispatch, reset and the main run loop.
 #include "board.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -88,6 +89,27 @@ uint32_t bus_peek32(uint32_t addr) {       // side-effect free: RAM and flash on
     return 0;
 }
 
+
+// ---- execution trace (engine verification) ----
+// TRACE_HASH=file writes a chained hash of the complete CPU state after every batch, with a line every TRACE_EVERY batches (default 2048): "cycles hash". The emulator is deterministic, so two
+// execution engines must produce identical files; the first differing line brackets where they diverge (rerun with TRACE_EVERY=1 and a smaller TRACE_FROM to pin it down).
+// TRACE_RAM=1 also folds 4 MB of low RAM and the X/Y memory into every logged line.
+static FILE *trace_f; static uint64_t trace_h = 0xcbf29ce484222325ull, trace_every = 2048, trace_n, trace_from; static int trace_ram, trace_init;
+static inline void trace_mix(uint64_t v) { trace_h = (trace_h ^ v) * 0x100000001b3ull; trace_h ^= trace_h >> 29; }
+static void trace_batch(void) {
+    if (!trace_init) { trace_init = 1; const char *p = getenv("TRACE_HASH"); if (p) { trace_f = fopen(p, "w"); if (trace_f) setvbuf(trace_f, 0, _IOLBF, 0); } if (getenv("TRACE_EVERY")) trace_every = strtoull(getenv("TRACE_EVERY"), 0, 0); if (getenv("TRACE_FROM")) trace_from = strtoull(getenv("TRACE_FROM"), 0, 0); trace_ram = getenv("TRACE_RAM") != 0; }
+    if (!trace_f) return;
+    for (int i = 0; i < 16; i++) trace_mix(cpu.r[i]); for (int i = 0; i < 8; i++) trace_mix(cpu.bank[i]);
+    trace_mix(cpu.pc); trace_mix(cpu.pr); trace_mix(cpu.gbr); trace_mix(cpu.vbr); trace_mix(cpu.mach); trace_mix(cpu.macl); trace_mix(cpu.sr); trace_mix(cpu.ssr); trace_mix(cpu.spc);
+    trace_mix(cpu.a0); trace_mix(cpu.a1); trace_mix(cpu.x0); trace_mix(cpu.x1); trace_mix(cpu.y0); trace_mix(cpu.y1); trace_mix(cpu.m0); trace_mix(cpu.m1);
+    trace_mix(cpu.dsr); trace_mix(cpu.mod); trace_mix(cpu.rs); trace_mix(cpu.re); trace_mix(((uint64_t)cpu.a0g << 8) | cpu.a1g); trace_mix((uint64_t)cpu.loop_pending << 32 | cpu.loop_target);
+    trace_mix(cpu.cycles); trace_mix((uint64_t)cpu.sleeping << 1 | (uint64_t)cpu.illegal);
+    if (++trace_n % trace_every == 0 && cpu.cycles >= trace_from) {
+        if (trace_ram) { uint64_t x = 0; const uint64_t *w = (const uint64_t *)ram; for (size_t i = 0; i < (4u << 20) / 8; i++) x = (x ^ w[i]) * 0x9E3779B97F4A7C15ull + (x >> 31); const uint64_t *q = (const uint64_t *)xy_mem; for (size_t i = 0; i < XY_SIZE / 8; i++) x = (x ^ q[i]) * 0x9E3779B97F4A7C15ull + (x >> 31); trace_mix(x); }
+        fprintf(trace_f, "%llu %016llx\n", (unsigned long long)cpu.cycles, (unsigned long long)trace_h);
+    }
+}
+
 // ---- run loop ----
 // Peripherals and interrupts are serviced every BATCH instructions. Returns 1 if emulation stopped on a fatal fault; once
 // halted the machine stays halted until board_reset().
@@ -105,6 +127,7 @@ int board_run(uint64_t n) {
                 if (cpu.illegal) break;
             }
         } else sh3_run(&cpu, soc_irq_blocked ? 4 : BATCH, pc_ring, &pc_ring_i);
+        if (trace_f || !trace_init) trace_batch();
         if (cpu.illegal) { report_illegal(cpu.fault_pc ? cpu.fault_pc : cpu.pc); halted = 1; return 1; }
         fault_check();
         if (fault_fatal) { fault_report(fault_fatal - 1, cpu.pc); halted = 1; return 1; }
