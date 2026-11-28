@@ -173,7 +173,10 @@ static int emu_thread(void *unused) {
         uint64_t done = cpu.cycles - emu_base_cycles, budget = target > done ? target - done : 0;
         if (budget > 300000) budget = 300000;
         if (budget > 20000 || ff_mode) board_run(budget); else budget = 0;
-        if (target > done + 40000000) { emu_base_cycles = cpu.cycles - target + 8000000; }     // far behind (e.g. the window was dragged): drop the backlog
+        // Behind the wall clock by more than ~100 ms (the window was dragged, or a heavy phase such as recording with several voices needs more instructions per second than the host can interpret):
+    // drop the backlog. The machine then runs a little slower than real time (the sound is slightly flat) instead of falling further and further behind, which is what made every pad
+    // hit land later and later relative to what you hear.
+        if (target > done + 6500000) { emu_base_cycles = cpu.cycles - target + 1500000; }
         SDL_UnlockMutex(emu_lock);
         if (dbg) { uint64_t t_c = SDL_GetPerformanceCounter(); double gap = (double)(t_c - prev_it) / (double)freq, lockw = (double)(t_b - t_a) / (double)freq, run = (double)(t_c - t_b) / (double)freq; if (gap > 0.025) fprintf(stderr, "EMU STALL: iteration gap %.1f ms (lock wait %.1f ms, run %.1f ms, budget %llu)\n", gap * 1e3, lockw * 1e3, run * 1e3, (unsigned long long)budget); prev_it = t_c; }
         if (ui_waiting) { while (ui_waiting && emu_alive) SDL_Delay(0); }
