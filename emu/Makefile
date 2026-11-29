@@ -26,20 +26,21 @@ asan: $(SRC) board.h sh3.h cgrom.inc
 
 clean:
 	rm -rf mpc2500emu mpc2500emu_hl mpc2500emu_asan build
-# Profile-guided build (~10 % faster): builds an instrumented headless binary, trains it by booting FIRMWARE for 400M instructions with a few
-# key presses, then rebuilds both binaries with the profile. FIRMWARE=path/to/firmware (default: the first file in ../firmware).
+# Profile-guided build (~10 % faster, recording speed 66M -> 72M instr/s): builds an instrumented headless binary, trains it by booting FIRMWARE and
+# recording pad hits (pgo_train.sh; boot only when ../card/test_card.img is missing), then rebuilds both binaries with the profile. FIRMWARE=path/to/firmware (default: the first file in ../firmware).
 FIRMWARE ?= $(firstword $(wildcard ../firmware/*.bin ../firmware/*.BIN ../firmware/*.osx ../firmware/*.os3))
 PGO_DIR  := build/pgo
 pgo:
 	@test -f "$(FIRMWARE)" || { echo "pgo: firmware file not found: '$(FIRMWARE)' (the path is relative to the emu/ folder, e.g. FIRMWARE=../firmware/file.bin)"; exit 1; }
 	rm -rf $(PGO_DIR) && mkdir -p $(PGO_DIR)
-	for f in $(basename $(SRC)); do $(CC) -O2 -fprofile-generate -c $$f.c -o $(PGO_DIR)/$$f.o || exit 1; done
+	for f in $(basename $(SRC)); do $(CC) -O3 -fprofile-generate -c $$f.c -o $(PGO_DIR)/$$f.o || exit 1; done
 	$(CC) -fprofile-generate -o $(PGO_DIR)/train $(addprefix $(PGO_DIR)/,$(SRC:.c=.o)) -lm
-	cd $(PGO_DIR) && ./train $(abspath $(FIRMWARE)) --exp train_out 300000000 "w=wheel 1 4;tap 3 3;wait 20000000;tap 0 3;wait 20000000;padhit 1 100;wait 60000000" > /dev/null 2>&1; true
-	for f in $(basename $(SRC)); do cp $(PGO_DIR)/$$f.gcda $(PGO_DIR)/u_$$f.gcda 2>/dev/null; $(CC) -O2 -fprofile-use -fprofile-correction -Wno-missing-profile -c $$f.c -o $(PGO_DIR)/u_$$f.o || exit 1; done
+	sh ./pgo_train.sh $(abspath $(PGO_DIR)) $(abspath $(FIRMWARE))
+	for f in $(basename $(SRC)); do cp $(PGO_DIR)/$$f.gcda $(PGO_DIR)/u_$$f.gcda 2>/dev/null; $(CC) -O3 -fprofile-use -fprofile-correction -Wno-missing-profile -c $$f.c -o $(PGO_DIR)/u_$$f.o || exit 1; done
 	$(CC) -o mpc2500emu_hl $(addprefix $(PGO_DIR)/u_,$(SRC:.c=.o)) -lm
-	$(CC) -O2 -fprofile-use -fprofile-correction -Wno-missing-profile -DUSE_SDL $(SDL_CF) -c ui_sdl.c -o $(PGO_DIR)/u_ui.o
-	cp $(PGO_DIR)/cli.gcda $(PGO_DIR)/u_cli_sdl.gcda; $(CC) -O2 -fprofile-use -fprofile-correction -Wno-missing-profile -Wno-coverage-mismatch -DUSE_SDL $(SDL_CF) -c cli.c -o $(PGO_DIR)/u_cli_sdl.o
-	$(CC) -o mpc2500emu $(addprefix $(PGO_DIR)/u_,$(filter-out cli.o,$(SRC:.c=.o))) $(PGO_DIR)/u_cli_sdl.o $(PGO_DIR)/u_ui.o $(SDL_LD) -lm
+	$(CC) -O3 -fprofile-use -fprofile-correction -Wno-missing-profile -DUSE_SDL $(SDL_CF) -c ui_sdl.c -o $(PGO_DIR)/u_ui.o
+	$(CC) -O3 -DUSE_SDL $(SDL_CF) -c launcher.c -o $(PGO_DIR)/u_launcher.o
+	cp $(PGO_DIR)/cli.gcda $(PGO_DIR)/u_cli_sdl.gcda; $(CC) -O3 -fprofile-use -fprofile-correction -Wno-missing-profile -Wno-coverage-mismatch -DUSE_SDL $(SDL_CF) -c cli.c -o $(PGO_DIR)/u_cli_sdl.o
+	$(CC) -o mpc2500emu $(addprefix $(PGO_DIR)/u_,$(filter-out cli.o,$(SRC:.c=.o))) $(PGO_DIR)/u_cli_sdl.o $(PGO_DIR)/u_ui.o $(PGO_DIR)/u_launcher.o $(SDL_LD) -lm
 
 .PHONY: all hl asan clean pgo

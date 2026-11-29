@@ -21,25 +21,23 @@ static inline void wr16x(SH3 *c, uint32_t a, uint32_t v) {
 #define RD16(a) rd16x(c, (a))
 #define WR16(a,v) wr16x(c, (a), (v))
 
-static int64_t sx40(int64_t v) { return (v << 24) >> 24; }          // sign-extend 40 bits
+static inline int64_t sx40(int64_t v) { return (v << 24) >> 24; }          // sign-extend 40 bits
 /* 40-bit view of a register by Dn/Ds code: A0=7 A1=5 accumulators carry guard bits; others sign-extended 32 */
-static int64_t rd40(SH3 *c, int code) {
-    switch (code) {
-    case 7: return sx40(((int64_t)(int8_t)c->a0g << 32) | c->a0);
-    case 5: return sx40(((int64_t)(int8_t)c->a1g << 32) | c->a1);
-    case 8: return (int32_t)c->x0; case 9: return (int32_t)c->x1; case 10: return (int32_t)c->y0; case 11: return (int32_t)c->y1;
-    case 12: return (int32_t)c->m0; case 14: return (int32_t)c->m1;
-    }
-    return 0;
+// Dn/Ds code -> index into SH3::dreg (A0 = 0, A1 = 1, X0 X1 Y0 Y1 M0 M1 = 2..7); -1 = not a data register
+static const int8_t DIX[16] = {-1, -1, -1, -1, -1, 1, -1, 0, 2, 3, 4, 5, 6, -1, 7, -1};
+static inline int64_t rd40(SH3 *c, int code) {
+    int ix = DIX[code & 15];
+    if (ix < 0) return 0;
+    uint32_t lo = c->dreg[ix];
+    if (ix < 2) return sx40(((int64_t)(int8_t)c->dg[ix] << 32) | lo);   // accumulators carry guard bits
+    return (int32_t)lo;
 }
 static int valid_dn(int code) { return code == 5 || code == 7 || (code >= 8 && code <= 12) || code == 14; }
-static void wr40(SH3 *c, int code, int64_t v) {
-    uint32_t lo = (uint32_t)v; uint8_t g = (uint8_t)(v >> 32);
-    switch (code) {
-    case 7: c->a0 = lo; c->a0g = g; break; case 5: c->a1 = lo; c->a1g = g; break;
-    case 8: c->x0 = lo; break; case 9: c->x1 = lo; break; case 10: c->y0 = lo; break; case 11: c->y1 = lo; break;
-    case 12: c->m0 = lo; break; case 14: c->m1 = lo; break;
-    }
+static inline void wr40(SH3 *c, int code, int64_t v) {
+    int ix = DIX[code & 15];
+    if (ix < 0) return;
+    c->dreg[ix] = (uint32_t)v;
+    if (ix < 2) c->dg[ix] = (uint8_t)(v >> 32);
 }
 static int64_t sel_x(SH3 *c, int s) { static const int t[4] = {8, 9, 7, 5}; return rd40(c, t[s & 3]); }     // x0 x1 a0 a1
 static int64_t sel_y(SH3 *c, int s) { static const int t[4] = {10, 11, 12, 14}; return rd40(c, t[s & 3]); }  // y0 y1 m0 m1
@@ -50,10 +48,10 @@ static int64_t sel_y(SH3 *c, int s) { static const int t[4] = {10, 11, 12, 14}; 
 static int sat_on(SH3 *c) { return (c->sr & SR_S_BIT) != 0; }
 /* write a 40-bit value: accumulators keep the guard byte, other registers take the low 32 bits */
 static void put40(SH3 *c, int dn, int64_t v) { wr40(c, dn, v); }
-static void dsr_set(SH3 *c, int N, int Z, int V, int GT, int dc) {
+static inline void dsr_set(SH3 *c, int N, int Z, int V, int GT, int dc) {
     c->dsr = (c->dsr & ~0xF1u) | (V ? 0x10u : 0) | (N ? 0x20u : 0) | (Z ? 0x40u : 0) | (GT ? 0x80u : 0) | (dc ? 1u : 0);
 }
-static int dc_select(SH3 *c, int N, int Z, int V, int carry_or_shout, int logical, int shift) {
+static inline int dc_select(SH3 *c, int N, int Z, int V, int carry_or_shout, int logical, int shift) {
     switch ((c->dsr >> 1) & 7) {
     case 0: return carry_or_shout;                         // carry/borrow (logical: 0; shifts: last bit out)
     case 1: return N;
@@ -66,7 +64,7 @@ static int dc_select(SH3 *c, int N, int Z, int V, int carry_or_shout, int logica
 }
 /* arithmetic-class commit (add/sub/copy/abs/neg/clr/inc/dec/rnd/psha).  v = untruncated result.  flags: update DSR (unconditional instrs only).
    dc_override: -1 = by CS bits; 0/1 = force (PADDC/PSUBC carry/borrow).  gt_zero: shifts always clear GT. */
-static void arith_commit(SH3 *c, int dn, int64_t v, int carry, int flags, int dc_override, int gt_zero) {
+static inline void arith_commit(SH3 *c, int dn, int64_t v, int carry, int flags, int dc_override, int gt_zero) {
     v = sx40(v);
     int ovf = (v > 0x7FFFFFFFLL || v < -0x80000000LL);
     if (ovf && sat_on(c)) { v = v > 0 ? 0x7FFFFFFFLL : -0x80000000LL; ovf = 0; }
@@ -77,7 +75,7 @@ static void arith_commit(SH3 *c, int dn, int64_t v, int carry, int flags, int dc
     dsr_set(c, N, Z, V, GT, dc);
 }
 /* integer-class commit (PINC/PDEC): 24-bit operation (top word + guard); overflow bounds are the 16-bit top word, low word cleared */
-static void int_commit(SH3 *c, int dn, int64_t v, int carry, int flags) {
+static inline void int_commit(SH3 *c, int dn, int64_t v, int carry, int flags) {
     v = sx40(v);
     int ovf = (v > 0x7FFF0000LL || v < -0x80000000LL);
     if (ovf && sat_on(c)) { v = v > 0 ? 0x7FFF0000LL : -0x80000000LL; ovf = 0; }
@@ -99,7 +97,7 @@ static void pdmsb_commit(SH3 *c, int dn, int64_t src, int flags) {
 }
 
 /* logical-class commit: 16-bit top-word result r16, guard and low word cleared */
-static void logic_commit(SH3 *c, int dn, uint16_t r16, int shout, int flags) {
+static inline void logic_commit(SH3 *c, int dn, uint16_t r16, int shout, int flags) {
     int64_t v = (int64_t)r16 << 16;                         // positive 40-bit (guard = 0)
     put40(c, dn, v);
     if (!flags) return;

@@ -24,8 +24,10 @@ struct SH3 {
     uint32_t pc, pr, gbr, vbr, mach, macl, sr, ssr, spc;
     uint32_t expevt, intevt, tra;
     // SH3-DSP unit (A0/A1 = 32-bit + 8-bit guard)
-    uint32_t a0, a1, x0, x1, y0, y1, m0, m1, dsr, mod, rs, re;
-    uint8_t a0g, a1g;
+    // A0 A1 X0 X1 Y0 Y1 M0 M1 are contiguous so the DSP unit can index them (dreg[]); A0/A1 guard bytes likewise (dg[])
+    union { struct { uint32_t a0, a1, x0, x1, y0, y1, m0, m1; }; uint32_t dreg[8]; };
+    uint32_t dsr, mod, rs, re;
+    union { struct { uint8_t a0g, a1g; }; uint8_t dg[2]; };
     uint32_t loop_target;
     int loop_pending;     // instructions left until the DSP repeat loop-back
     uint64_t dsp_unimpl;  // count of DSP opcodes hit that are not implemented
