@@ -214,8 +214,11 @@ static void mac_w(SH3 *c, int m, int n) {
 }
 
 EXEC_INLINE void exec(SH3 *c, uint16_t op, uint32_t pc) {
-    const int n = (op >> 8) & 15, m = (op >> 4) & 15, d = op & 15;
-    const uint32_t i = op & 255;
+    // operand fields are macros, not locals: as locals the compiler decoded all four before the jump table and spilled them (~35 host instructions per emulated one)
+#define n ((int)((op >> 8) & 15))
+#define m ((int)((op >> 4) & 15))
+#define d ((int)(op & 15))
+#define i ((uint32_t)(op & 255))
     uint32_t *R = c->r, a, v;
     switch (op >> 12) {
     case 0x0:
@@ -481,6 +484,11 @@ EXEC_INLINE void exec(SH3 *c, uint16_t op, uint32_t pc) {
     }
     }
 }
+
+#undef n
+#undef m
+#undef d
+#undef i
 
 // Starts counting a repeat pass when the next instruction (c->pc) is where the hardware arms the loop (manual Table 5.23): 1-3 instruction loops
 // are armed at their first instruction (pc == RE); loops of >= 4 instructions three instructions before the last one (pc + 4 == RE).
