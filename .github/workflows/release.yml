@@ -2,11 +2,16 @@ name: Release builds
 
 # Builds the Linux and macOS applications and attaches them to a GitHub release.
 #   - push a tag like v1.0.0 -> builds and publishes a release with the files attached
-#   - "Run workflow" (manual) -> builds only and keeps the files as workflow artifacts
+#   - "Run workflow" (manual) -> builds only and keeps the files as workflow artifacts; the optional version input names the files
+#     (e.g. v0.1.5 to rebuild an existing release's files, which are then uploaded with `gh release upload --clobber`)
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version used in the file names and the app (default: the branch or tag name)'
+        required: false
 
 jobs:
   skin:
@@ -38,7 +43,9 @@ jobs:
       - name: Fetch appimagetool
         run: curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage && chmod +x appimagetool
       - name: Build
-        run: APPIMAGETOOL=$PWD/appimagetool packaging/linux/build.sh "${GITHUB_REF_NAME:-dev}"
+        run: APPIMAGETOOL=$PWD/appimagetool packaging/linux/build.sh "${VERSION_IN:-${GITHUB_REF_NAME:-dev}}"
+        env:
+          VERSION_IN: ${{ inputs.version }}
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -58,7 +65,9 @@ jobs:
           name: skin
           path: skin
       - name: Build
-        run: packaging/macos/build.sh "${GITHUB_REF_NAME:-dev}"
+        run: packaging/macos/build.sh "${VERSION_IN:-${GITHUB_REF_NAME:-dev}}"
+        env:
+          VERSION_IN: ${{ inputs.version }}
       - uses: actions/upload-artifact@v4
         with:
           name: macos-zip-${{ matrix.os }}

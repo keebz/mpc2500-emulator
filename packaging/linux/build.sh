@@ -11,7 +11,7 @@ PREFIX=$(packaging/build_sdl.sh "linux-$ARCH" | tail -n 1)
 [ -s skin/led_map.txt ] || python3 -I tools/make_skin.py skin   # older skin folders lack the LED map
 [ -s skin/led_map.txt ] || { echo "skin/led_map.txt is missing: the panel LEDs would never light"; exit 1; }
 make -C emu clean >/dev/null
-make -C emu mpc2500emu CC=gcc CFLAGS="-O2 -DAPP_VERSION=\\\"$VERSION\\\"" SDL_CF="$("$PREFIX/bin/sdl2-config" --cflags)" SDL_LD="$("$PREFIX/bin/sdl2-config" --static-libs)" 2>&1 | grep -E "error" || true
+make -C emu mpc2500emu CC=gcc CFLAGS="-O3 -DAPP_VERSION=\\\"$VERSION\\\"" SDL_CF="$("$PREFIX/bin/sdl2-config" --cflags)" SDL_LD="$("$PREFIX/bin/sdl2-config" --static-libs)" 2>&1 | grep -E "error" || true
 strip emu/mpc2500emu
 echo "linked libraries:"; ldd emu/mpc2500emu
 if ldd emu/mpc2500emu | grep -qE "libSDL2|libX11|libwayland|libpulse|libasound"; then echo "ERROR: SDL or a desktop library is linked dynamically"; exit 1; fi
