@@ -3,10 +3,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+// Host profiler for the interpreter itself (Linux x86-64 only): SIGPROF samples the host instruction pointer; the "hprof" verb prints the busiest
+// addresses (resolve them with addr2line on a -no-pie build). Elsewhere the verb only prints a note.
+#if defined(__linux__) && defined(__x86_64__)
 #include <signal.h>
 #include <sys/time.h>
 #include <ucontext.h>
-// Host profiler for the interpreter itself: SIGPROF samples the host instruction pointer; the "hprof" verb prints the busiest addresses (resolve them with addr2line on a -no-pie build).
 static uintptr_t hp_buf[400000]; static volatile int hp_n, hp_on;
 static void hp_handler(int sig, siginfo_t *si, void *ctx) { (void)sig; (void)si; if (hp_n < 400000) hp_buf[hp_n++] = (uintptr_t)((ucontext_t *)ctx)->uc_mcontext.gregs[REG_RIP]; }
 static int hp_cmp(const void *a, const void *b) { uintptr_t x = *(const uintptr_t *)a, y = *(const uintptr_t *)b; return x < y ? -1 : x > y; }
@@ -16,6 +18,11 @@ static void hp_report(void) {
     for (int i = 0; i < n;) { int j = i; while (j < n && hp_buf[j] == hp_buf[i]) j++; if (j - i >= 2) printf("HPROF %lx %d\n", (unsigned long)hp_buf[i], j - i); i = j; }
     printf("HPROF total %d\n", n); hp_n = 0;
 }
+#else
+static int hp_on;
+static void hp_start(void) { printf("HPROF not supported on this platform\n"); hp_on = 1; }
+static void hp_report(void) { printf("HPROF not supported on this platform\n"); }
+#endif
 // Scripted control of the emulator for tests and experiments.
 //
 // A script is a list of verbs separated by ';'. Examples:  "tap 0 3; wait 20000000; padhit 2 100; dump a"
